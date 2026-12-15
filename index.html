@@ -227,6 +227,7 @@ pre b{color:var(--accent);font-weight:600}
       <li>이 화면에서 수신함 파일 고르기를 눌러 그 파일을 선택하면 새 알림만 내역으로 들어옵니다.</li>
     </ol>
   </div>
+  <p class="note" style="text-align:center">앱 버전 2026.12.15-4</p>
 </section>
 
 <style>
@@ -483,7 +484,7 @@ function render(){
   const out=monC.filter(t=>t.type==='out').reduce((a,t)=>a+t.amt,0), inc=monC.filter(t=>t.type==='in').reduce((a,t)=>a+t.amt,0);
   $('sumOut').textContent=won(out); $('sumIn').textContent=won(inc); $('sumNet').textContent=won(inc-out);
   renderList(mon); renderStats(monC);
-  const nt=trashed().length, tb=$('trashBtn'); tb.hidden=!nt; tb.textContent='휴지통 '+nt+'건'; if($('trashDlg').open) renderTrash();
+  const nt=trashed().length, tb=$('trashBtn'); tb.hidden=false; tb.textContent=nt?'휴지통 '+nt+'건':'휴지통 (비어 있음)'; if($('trashDlg').open) renderTrash();
 }
 function renderList(mon){
   const f=mon.filter(t=>(V.type==='all'||t.type===V.type)&&(!V.cat||t.cat===V.cat)).sort((a,b)=>(b.d+b.t).localeCompare(a.d+a.t));
