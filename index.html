@@ -105,6 +105,15 @@ button{cursor:pointer;background:none;border:0;padding:0}
 .rows li.ex .rmain{opacity:.5}
 .rows li.ex .rmain .a{text-decoration:line-through}
 .empty{padding:28px 16px;text-align:center;color:var(--ink2);font-size:14px}
+.trashBtn{display:block;margin:14px auto 0;padding:10px 14px;min-height:44px;font-size:13px;color:var(--ink2);text-decoration:underline}
+.trash{list-style:none;margin:0;padding:0;max-height:52vh;overflow:auto}
+.trash li{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.trash li:first-child{border-top:0}
+.trash .info{flex:1;min-width:0}
+.trash .info b{display:block;font-weight:600;overflow-wrap:anywhere}
+.trash .info span{font-size:12px;color:var(--ink2)}
+.trash .amt{font-weight:700;white-space:nowrap}
+.trash button{height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line);font-size:13px;font-weight:600}
 </style>
 <section id="v-list" role="tabpanel" aria-labelledby="tab-list">
   <div class="bar">
@@ -115,6 +124,7 @@ button{cursor:pointer;background:none;border:0;padding:0}
     <button class="add" id="addBtn">직접 입력</button>
   </div>
   <div id="list"><div class="card empty">내역을 불러오는 중이에요.</div></div>
+  <button class="trashBtn" id="trashBtn" hidden></button>
 </section>
 
 <style>
@@ -267,6 +277,14 @@ dialog::backdrop{background:rgba(8,12,20,.5)}
     <div class="catgrid" id="catGrid"></div>
     <button class="btn ghost" id="catExcl"></button>
     <button class="btn ghost" id="catClose">닫기</button>
+  </div>
+</dialog>
+<dialog id="trashDlg" aria-labelledby="trashTitle">
+  <div class="sheet">
+    <h2 id="trashTitle">휴지통</h2>
+    <p class="note" style="margin:0">지운 내역이에요. 수신함 파일을 다시 불러와도 여기 있는 내역은 다시 들어오지 않아요. 복원하면 원래 자리로 돌아가요.</p>
+    <ul class="trash" id="trashList"></ul>
+    <div class="rowb"><button class="btn danger" id="trashEmpty">휴지통 비우기</button><button class="btn ghost" id="trashClose">닫기</button></div>
   </div>
 </dialog>
 <div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button id="toastUndo" hidden>되돌리기</button></div>
@@ -446,13 +464,14 @@ function saveLocal(){ try{ localStorage.setItem('ledger.tx.v1',JSON.stringify([.
 function localMode(){ loadLocal(); S.loaded=true; S.confirmed=true; setSync('local'); render(); }
 function enqueue(fn){ S.q=S.q.then(fn).catch(()=>{ toast('저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요.'); }); return S.q; }
 function putTx(t,quiet){ S.tx.set(t.id,t); if(!quiet) render(); if(S.txCol){ const body=Object.assign({},t); delete body.id; return enqueue(()=>S.txCol.doc(t.id).set(body)); } saveLocal(); return Promise.resolve(); }
-function removeTx(t){ if(t.src==='inbox'){ return putTx(Object.assign({},t,{del:true})); } S.tx.delete(t.id); render(); if(S.txCol) return enqueue(()=>S.txCol.doc(t.id).delete()); saveLocal(); }
+function removeTx(t){ return putTx(Object.assign({},t,{del:true,delAt:Date.now()})); }
+function trashed(){ return [...S.tx.values()].filter(t=>t.del&&!t.purged).sort((a,b)=>(b.delAt||0)-(a.delAt||0)); }
 function putRule(k,c){ if(c==null){ S.rules.delete(k); if(S.ruleCol) enqueue(()=>S.ruleCol.doc('r'+hashId(k)).delete()); else saveLocal(); return; } S.rules.set(k,c); if(S.ruleCol) enqueue(()=>S.ruleCol.doc('r'+hashId(k)).set({k:k,c:c})); else saveLocal(); }
 function canWrite(){ if(!S.loaded||(S.mode==='cloud'&&!S.confirmed)||S.mode==='loading'){ toast('저장소에 연결되면 다시 시도해 주세요.'); return false; } return true; }
 
 function live(){ return [...S.tx.values()].filter(t=>!t.del); }
 function buildDemo(){ const today=now.getDate(); S.demo=SAMPLES.map((s,i)=>{ const day=Math.max(1,today-Math.floor(i*1.6)); const when=new Date(now.getFullYear(),now.getMonth(),day,8+(i*5)%13,(i*17)%60); const p=parseOne(s[1],when,s[0]); const c=classify(p.m,p.type,null,s[1]); return {id:'demo'+i,d:p.d,t:p.t,amt:p.amt,type:p.type,m:p.m,cat:c.cat,auto:true,sure:c.sure,app:s[0],demo:true}; }); }
-function data(){ const l=live(); if(S.loaded&&!l.length){ if(!S.demo.length) buildDemo(); return {rows:S.demo,demo:true}; } return {rows:l,demo:false}; }
+function data(){ const l=live(); if(S.loaded&&S.tx.size===0){ if(!S.demo.length) buildDemo(); return {rows:S.demo,demo:true}; } return {rows:l,demo:false}; }
 
 function render(){
   const [y,m]=V.ym.split('-').map(Number);
@@ -464,6 +483,7 @@ function render(){
   const out=monC.filter(t=>t.type==='out').reduce((a,t)=>a+t.amt,0), inc=monC.filter(t=>t.type==='in').reduce((a,t)=>a+t.amt,0);
   $('sumOut').textContent=won(out); $('sumIn').textContent=won(inc); $('sumNet').textContent=won(inc-out);
   renderList(mon); renderStats(monC);
+  const nt=trashed().length, tb=$('trashBtn'); tb.hidden=!nt; tb.textContent='휴지통 '+nt+'건'; if($('trashDlg').open) renderTrash();
 }
 function renderList(mon){
   const f=mon.filter(t=>(V.type==='all'||t.type===V.type)&&(!V.cat||t.cat===V.cat)).sort((a,b)=>(b.d+b.t).localeCompare(a.d+a.t));
@@ -557,7 +577,7 @@ $('fAmt').addEventListener('input',preview);
 $('fCat').addEventListener('change',()=>{ catTouched=true; });
 $('fM').addEventListener('input',()=>{ if(!catTouched){ const c=classify($('fM').value,fType,S.rules,''); fillCats(c.cat); } });
 $('cancelBtn').addEventListener('click',()=>$('editDlg').close());
-$('delBtn').addEventListener('click',()=>{ if(!editing) return; const t=editing; $('editDlg').close(); removeTx(t); toast('내역을 삭제했어요.',()=>{ putTx(Object.assign({},t,{del:false})); }); });
+$('delBtn').addEventListener('click',()=>{ if(!editing) return; const t=editing; $('editDlg').close(); removeTx(t); toast('휴지통으로 옮겼어요.',()=>{ putTx(Object.assign({},t,{del:false,delAt:null})); }); });
 $('editForm').addEventListener('submit',e=>{
   e.preventDefault(); const v=preview(); const m=$('fM').value.trim();
   if(isNaN(v)||v===0){ toast('금액을 확인해 주세요. 숫자와 + − × ÷ 만 쓸 수 있어요.'); return; }
@@ -571,11 +591,11 @@ $('editForm').addEventListener('submit',e=>{
 /* 알림 가져오기 */
 async function importText(text,fromFile){
   if(!canWrite()) return;
-  const recs=splitRecords(text); let added=0,dup=0,skip=0,last=null; const newIds=[];
+  const recs=splitRecords(text); let added=0,dup=0,skip=0,inTrash=0,last=null; const newIds=[];
   for(const r of recs){
     const p=parseOne(r.body,r.when,r.app); if(!p){ skip++; continue; }
     const id=(r.inbox||p.timed)?'n'+hashId(r.key):'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-    if(S.tx.has(id)){ dup++; continue; }
+    if(S.tx.has(id)){ const ex=S.tx.get(id); if(ex.purged){} else if(ex.del) inTrash++; else dup++; continue; }
     const c=classify(p.m,p.type,S.rules,r.body);
     const t={id:id,d:p.d,t:p.t,amt:p.amt,type:p.type,m:p.m,cat:c.cat,auto:true,sure:c.sure,app:r.app||'',raw:r.body.slice(0,300),src:r.inbox?'inbox':'paste',ts:Date.now()};
     putTx(t,true); newIds.push(id); added++; if(!last||t.d>last) last=t.d;
@@ -584,7 +604,7 @@ async function importText(text,fromFile){
   if(newIds.length){ for(const [mid,mk] of reconcile(live(),newIds,myName())){ const o=S.tx.get(mid); if(!o) continue; putTx(Object.assign({},o,mk),true); if(mk.excl==='dup') nDup++; else nMove++; } }
   if(last){ V.ym=last.slice(0,7); V.cat=null; V.type='all'; syncSeg(); }
   render();
-  const msg='새 내역 '+added+'건을 추가했어요.'+(nDup?' 같은 결제를 알린 중복 '+nDup+'건':'')+(nDup&&nMove?'과':'')+(nMove?' 내 계좌 이동 '+nMove+'건':'')+(nDup||nMove?'은 합계에서 뺐어요.':'')+(dup?' 이미 있는 '+dup+'건은 건너뛰었어요.':'')+(skip?' 결제·입금이 아닌 '+skip+'건은 제외했어요.':'');
+  const msg='새 내역 '+added+'건을 추가했어요.'+(nDup?' 같은 결제를 알린 중복 '+nDup+'건':'')+(nDup&&nMove?'과':'')+(nMove?' 내 계좌 이동 '+nMove+'건':'')+(nDup||nMove?'은 합계에서 뺐어요.':'')+(dup?' 이미 있는 '+dup+'건은 건너뛰었어요.':'')+(inTrash?' 지운 내역 '+inTrash+'건은 다시 넣지 않았어요. 필요하면 휴지통에서 복원하세요.':'')+(skip?' 결제·입금이 아닌 '+skip+'건은 제외했어요.':'');
   $('importResult').textContent=fromFile?msg:''; toast(recs.length?msg:'읽을 수 있는 알림 문구가 없어요.'); if(added) setTab('list');
   return added;
 }
@@ -611,6 +631,21 @@ $('myNameBtn').addEventListener('click',()=>{ const v=$('myName').value.trim(); 
   const ids=live().filter(t=>t.auto).map(t=>t.id); let n=0;
   for(const [mid,mk] of reconcile(live(),ids,v,{dup:false,pair:false})){ const o=S.tx.get(mid); if(o){ putTx(Object.assign({},o,mk),true); n++; } }
   render(); toast('이름을 저장했어요.'+(n?' 기존 내역 '+n+'건을 내 계좌 이동으로 표시했어요.':'')); });
+
+/* 휴지통 */
+function renderTrash(){ const l=trashed(); $('trashEmpty').hidden=!l.length;
+  $('trashList').innerHTML=l.length?l.map(t=>{ const dt=new Date(t.d+'T12:00:00'); return '<li><div class="info"><b>'+esc(t.m)+'</b><span class="num">'+(dt.getMonth()+1)+'월 '+dt.getDate()+'일 '+esc(t.t||'')+' · '+esc(t.cat||'')+'</span></div><span class="amt num">'+(t.type==='in'?'+':'−')+won(Math.abs(t.amt))+'</span><button data-restore="'+esc(t.id)+'">복원</button></li>'; }).join(''):'<li class="note">휴지통이 비어 있어요.</li>'; }
+let emptyArmed=null;
+$('trashBtn').addEventListener('click',()=>{ renderTrash(); $('trashEmpty').textContent='휴지통 비우기'; emptyArmed=null; $('trashDlg').showModal(); });
+$('trashClose').addEventListener('click',()=>$('trashDlg').close());
+$('trashDlg').addEventListener('click',e=>{ if(e.target===$('trashDlg')) $('trashDlg').close(); });
+$('trashList').addEventListener('click',e=>{ const b=e.target.closest('[data-restore]'); if(!b) return; const t=S.tx.get(b.dataset.restore); if(!t) return;
+  putTx(Object.assign({},t,{del:false,delAt:null})); toast('“'+t.m+'” 내역을 복원했어요.'); });
+$('trashEmpty').addEventListener('click',()=>{ const btn=$('trashEmpty');
+  if(!emptyArmed){ btn.textContent='한 번 더 누르면 비워요'; emptyArmed=setTimeout(()=>{ btn.textContent='휴지통 비우기'; emptyArmed=null; },4000); return; }
+  clearTimeout(emptyArmed); emptyArmed=null; btn.textContent='휴지통 비우기';
+  const l=trashed(); l.forEach(t=>putTx({id:t.id,del:true,purged:true},true)); render(); $('trashDlg').close();
+  toast(l.length+'건을 완전히 지웠어요. 수신함 파일에서도 다시 들어오지 않아요.',()=>{ l.forEach(t=>putTx(t,true)); render(); }); });
 
 /* 공통 이벤트 */
 document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setTab(b.dataset.tab)));
